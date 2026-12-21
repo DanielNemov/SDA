@@ -1,0 +1,130 @@
+@startuml components
+' UML-диаграмма компонентов видеохостинга
+skinparam defaultFontName Arial
+skinparam componentStyle uml2
+skinparam packageStyle rectangle
+skinparam linetype ortho
+left to right direction
+title UML-диаграмма компонентов видеохостинга
+
+package "Клиенты" {
+  [Web SPA] as web
+  [Мобильные приложения\niOS / Android] as mobile
+  [Smart TV] as tv
+  [Видеоплеер\nHLS / DASH] as player
+}
+
+package "Внешние системы" {
+  [CDN] as cdn
+  [Банк-партнёр\n(выплаты)] as bank
+  [SMS / Email / Push\nшлюзы] as gw_msg
+  [ID-провайдеры\nVK ID, Яндекс ID, Сбер ID] as idp
+  [Рекламные сети] as adnet
+}
+
+package "Видеохостинг" {
+  component "API Gateway" as api
+  interface "REST / gRPC API" as IApi
+  api - IApi
+
+  package "Идентификация" {
+    [Auth Service] as auth
+    [User & Channel Service] as users
+  }
+
+  package "Контент" {
+    [Upload Service] as upload
+    [Video Catalog Service] as catalog
+    [Transcoding Orchestrator] as tro
+    [Transcoding Workers (GPU)] as trw
+    [Moderation Service] as moder
+  }
+
+  package "Просмотр" {
+    [Playback Service] as playback
+    [Search Service] as search
+    [Recommendation Service] as recs
+  }
+
+  package "Взаимодействие" {
+    [Engagement Service\nлайки, комментарии] as engage
+  }
+
+  package "Аналитика и деньги" {
+    [Analytics Service] as analytics
+    [Ads Service] as ads
+    [Monetization & Payout Service] as payout
+  }
+
+  [Notification Service] as notify
+  queue "Event Bus (Kafka)" as kafka
+
+  package "Хранилища данных" {
+    database "PostgreSQL\nпользователи, каналы,\nметаданные видео" as pg
+    database "PostgreSQL\nфинансы" as pgfin
+    database "Cassandra / ScyllaDB\nлайки, комментарии" as cass
+    database "Redis\nсессии, кеш, счётчики" as redis
+    database "OpenSearch\nпоисковый индекс" as os
+    database "ClickHouse\nсобытия, статистика" as ch
+    storage "Object Storage (S3)\nисходники и рендишны" as s3
+  }
+}
+
+web ..> IApi
+mobile ..> IApi
+tv ..> IApi
+player ..> playback : манифест
+player ..> cdn : сегменты видео
+player ..> analytics : телеметрия
+
+api --> auth
+api --> users
+api --> upload
+api --> catalog
+api --> playback
+api --> search
+api --> recs
+api --> engage
+api --> analytics
+api --> payout
+
+auth --> idp
+auth --> redis
+auth --> pg
+users --> pg
+
+upload --> s3 : исходник
+upload --> kafka : video.uploaded
+kafka --> tro
+tro --> trw
+trw --> s3 : рендишны
+tro --> kafka : video.transcoded
+kafka --> moder
+moder --> kafka : video.approved / rejected
+kafka --> catalog
+catalog --> pg
+catalog --> kafka : video.published / deleted
+kafka --> search
+search --> os
+kafka --> notify
+notify --> gw_msg
+
+playback --> catalog : права доступа
+playback --> redis
+playback --> ads
+cdn --> s3 : origin
+recs --> redis
+recs --> ch
+
+engage --> cass
+engage --> redis
+engage --> kafka : like / comment
+
+analytics --> ch
+analytics --> kafka : view
+ads --> adnet
+ads --> ch
+payout --> ch : валидные просмотры, показы
+payout --> pgfin
+payout --> bank
+@enduml

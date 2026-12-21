@@ -1,0 +1,113 @@
+@startuml deployment
+' UML-диаграмма развёртывания видеохостинга
+skinparam defaultFontName Arial
+skinparam nodeBackgroundColor #FAFAFA
+skinparam linetype ortho
+title UML-диаграмма развёртывания видеохостинга
+
+node "Устройство зрителя / автора" <<device>> as dev {
+  node "Браузер" <<execution environment>> {
+    artifact "web-spa.js" as a_web
+  }
+  node "iOS / Android" <<execution environment>> {
+    artifact "mobile-app" as a_mob
+  }
+  node "Smart TV OS" <<execution environment>> {
+    artifact "tv-app" as a_tv
+  }
+}
+
+node "GeoDNS / GSLB" <<device>> as dns
+node "Anti-DDoS (L3–L7)" <<device>> as ddos
+
+node "CDN" as cdn_all {
+  node "Edge-узлы CDN\n15+ городов РФ" <<device>> as edge {
+    artifact "nginx-cache\n(HLS/DASH сегменты)"
+  }
+  node "Кеш-серверы\nв сетях провайдеров" <<device>> as isp
+  node "Origin Shield" <<device>> as shield
+}
+
+node "ЦОД-1 Москва (active)" <<datacenter>> as dc1 {
+  node "L7 балансировщики" <<device>> as lb1
+  node "Kubernetes-кластер" <<execution environment>> as k8s1 {
+    artifact "api-gateway"
+    artifact "auth-service"
+    artifact "user-channel-service"
+    artifact "upload-service"
+    artifact "video-catalog-service"
+    artifact "playback-service"
+    artifact "search-service"
+    artifact "recommendation-service"
+    artifact "engagement-service"
+    artifact "analytics-service"
+    artifact "ads-service"
+    artifact "moderation-service"
+    artifact "notification-service"
+    artifact "payout-service"
+    artifact "transcoding-orchestrator"
+  }
+  node "GPU-узлы транскодинга" <<device>> as gpu1 {
+    artifact "transcoding-worker\n(FFmpeg, NVENC)"
+  }
+  node "Кластер Kafka" <<device>> as kafka1
+  node "Кластеры БД" <<device>> as db1 {
+    database "PostgreSQL\n(primary + replicas)"
+    database "PostgreSQL финансы"
+    database "ScyllaDB"
+    database "Redis Cluster"
+    database "OpenSearch"
+    database "ClickHouse"
+  }
+  node "Объектное хранилище Ceph S3\n(hot SSD / warm HDD)" <<device>> as s3_1
+}
+
+node "ЦОД-2 Подмосковье (active)" <<datacenter>> as dc2 {
+  node "L7 балансировщики" <<device>> as lb2
+  node "Kubernetes-кластер\n(те же сервисы)" <<execution environment>> as k8s2
+  node "GPU-узлы транскодинга" <<device>> as gpu2
+  node "Кластер Kafka" <<device>> as kafka2
+  node "Кластеры БД (реплики)" <<device>> as db2
+  node "Объектное хранилище Ceph S3" <<device>> as s3_2
+}
+
+node "ЦОД-3 Санкт-Петербург (резерв)" <<datacenter>> as dc3 {
+  node "Холодное хранилище\n(архив видео)" <<device>> as cold
+  node "Резервные копии БД" <<device>> as backup
+}
+
+node "Внешние системы" as ext {
+  node "Банк-партнёр" <<external>> as bank
+  node "SMS / Email / Push шлюзы" <<external>> as msg
+  node "ID-провайдеры (OAuth 2.0)" <<external>> as idp
+}
+
+dev --> dns : DNS
+dev --> edge : HTTPS\n(видеосегменты)
+dev --> isp : HTTPS\n(видеосегменты)
+dev --> ddos : HTTPS\n(API, загрузка)
+ddos --> lb1
+ddos --> lb2
+lb1 --> k8s1
+lb2 --> k8s2
+edge --> shield : промах кеша
+isp --> shield : промах кеша
+shield --> s3_1 : HTTPS
+shield --> s3_2 : HTTPS
+
+k8s1 --> kafka1 : TCP
+k8s1 --> db1 : TCP
+k8s1 --> s3_1 : S3 API
+kafka1 --> gpu1
+gpu1 --> s3_1 : S3 API
+
+db1 <--> db2 : репликация
+s3_1 <--> s3_2 : репликация
+kafka1 <--> kafka2 : MirrorMaker
+s3_1 --> cold : архивирование
+db1 --> backup : бэкапы, WAL
+
+k8s1 --> bank : HTTPS (mTLS)
+k8s1 --> msg : HTTPS
+k8s1 --> idp : HTTPS
+@enduml
